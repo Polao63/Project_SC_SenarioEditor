@@ -7,6 +7,7 @@ import shutil
 import os
 import tempfile
 import sys
+import copy
 from pathlib import Path
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,12 +18,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QHBoxLayout,
     QVBoxLayout,
+    QCheckBox,
     QComboBox, 
     QTextEdit,
     QStackedWidget,
     QInputDialog,
     QMessageBox,
     QSplitter,
+    QLineEdit
 )
 from PySide6.QtCore import Qt, QUrl, QSignalBlocker
 from PySide6.QtGui import QPixmap, QColor, QShortcut, QKeySequence
@@ -53,10 +56,20 @@ def save_settings(self):
 class MainWindow(QWidget):
     EVENT_COLORS = {
         "dialogue": "#D6E8FF",
+        "group_dialogue": "#D6E8FF",
         "narration": "#E8DDF5",
         "background": "#D9F0DF",
         "transition": "#FFE5CC",
         "sound": "#FFF2BF"
+    }
+
+    EVENT_LABELS = {
+    "dialogue": "대사",
+    "group_dialogue": "대사(단체)",
+    "narration": "지문",
+    "background": "배경",
+    "transition": "화면 전환",
+    "sound": "사운드"
     }
 
     def __init__(self):
@@ -112,6 +125,9 @@ class MainWindow(QWidget):
 
         self.duplicate_event_button = QPushButton("선택된 이벤트 복제", self)
         self.duplicate_event_button.clicked.connect(self.duplicate_event_list_item)
+        self.duplicate_shortcut = QShortcut(QKeySequence("Ctrl+D"), self)
+        self.duplicate_shortcut.activated.connect(self.duplicate_event_list_item)
+
 
         self.load_button.show()
 
@@ -120,9 +136,16 @@ class MainWindow(QWidget):
         self.event_list.resize(600, 400)
         self.event_list.currentRowChanged.connect(self.select_event)
 
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("이벤트 검색...")
+        self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
+        self.search_shortcut.activated.connect(self.search_input.setFocus)
+        self.search_input.returnPressed.connect(self.search_event)
+
         left_layout = QVBoxLayout()
         left_layout.addWidget(self.new_scenario_button)
         left_layout.addWidget(self.load_button)
+        left_layout.addWidget(self.search_input)
         left_layout.addWidget(self.event_list)
         left_layout.addWidget(self.add_event_button)
         left_layout.addWidget(self.duplicate_event_button)
@@ -174,10 +197,6 @@ class MainWindow(QWidget):
         self.edit_expression_button = QPushButton("수정")
         self.delete_expression_button = QPushButton("삭제")
 
-        self.add_position_button = QPushButton("+")
-        self.edit_position_button = QPushButton("수정")
-        self.delete_position_button = QPushButton("삭제")
-
         self.add_background_button = QPushButton("+")
         self.edit_background_button = QPushButton("수정")
         self.delete_background_button = QPushButton("삭제")
@@ -192,7 +211,13 @@ class MainWindow(QWidget):
 
         self.speaker_combo.addItems(self.settings["speakers"])
         self.expression_combo.addItems(self.settings["expressions"])
-        self.position_combo.addItems(self.settings["positions"])
+        self.position_combo.addItem("왼쪽", "Left")
+        self.position_combo.addItem("중앙", "Center")
+        self.position_combo.addItem("오른쪽", "Right")
+        self.enter_animation_checkbox = QCheckBox("등장 애니메이션 사용")
+        self.enter_animation_checkbox.setChecked(False)
+
+
 
         self.dialogue_editor = QWidget()
 
@@ -222,12 +247,8 @@ class MainWindow(QWidget):
         dialogue_layout.addWidget(QLabel("(등장시 배치할)위치"))
         self.position_combo.currentTextChanged.connect(self.change_position)
         dialogue_layout.addWidget(self.position_combo)
-        self.add_position_button.clicked.connect(lambda: self.add_setting(self.position_combo, "positions"))
-        dialogue_layout.addWidget(self.add_position_button)
-        self.edit_position_button.clicked.connect(lambda: self.edit_setting(self.position_combo, "positions"))
-        dialogue_layout.addWidget(self.edit_position_button)
-        self.delete_position_button.clicked.connect(lambda: self.delete_setting(self.position_combo, "positions"))
-        dialogue_layout.addWidget(self.delete_position_button)
+        self.enter_animation_checkbox.toggled.connect(self.change_enter_animation)
+        dialogue_layout.addWidget(self.enter_animation_checkbox)
 
 
         dialogue_layout.addWidget(QLabel("대사"))
@@ -239,6 +260,95 @@ class MainWindow(QWidget):
 
         self.editor_stack.addWidget(self.dialogue_editor)
 
+        # 단체 대화 편집창
+
+        self.group_dialogue_editor = QWidget()
+
+        group_dialogue_layout = QVBoxLayout()
+
+        self.group_speaker_edit = QLineEdit()
+        self.group_speaker_edit.textChanged.connect(self.change_speaker)
+
+        group_dialogue_layout.addWidget(QLabel("표시할 화자 이름"))
+        group_dialogue_layout.addWidget(self.group_speaker_edit)
+
+        self.member1_name_combo = QComboBox()
+        self.member1_expression_combo = QComboBox()
+        self.member1_position_combo = QComboBox()
+        self.member1_enter_animation_checkbox = QCheckBox()
+
+        self.member2_name_combo = QComboBox()
+        self.member2_expression_combo = QComboBox()
+        self.member2_position_combo = QComboBox()
+        self.member2_enter_animation_checkbox = QCheckBox()
+
+        self.member1_name_combo.addItems(self.settings["speakers"])
+        self.member1_expression_combo.addItems(self.settings["expressions"])
+        self.member1_position_combo.addItem("왼쪽", "Left")
+        self.member1_position_combo.addItem("중앙", "Center")
+        self.member1_position_combo.addItem("오른쪽", "Right")
+        self.member1_enter_animation_checkbox.setChecked(False)
+
+        self.member2_name_combo.addItems(self.settings["speakers"])
+        self.member2_expression_combo.addItems(self.settings["expressions"])
+        self.member2_position_combo.addItem("왼쪽", "Left")
+        self.member2_position_combo.addItem("중앙", "Center")
+        self.member2_position_combo.addItem("오른쪽", "Right")
+        self.member2_enter_animation_checkbox.setChecked(False)
+
+        self.member1_name_combo.currentTextChanged.connect(lambda value: self.change_member_name(0, value))
+        self.member1_expression_combo.currentTextChanged.connect(lambda value: self.change_member_expression(0, value))
+        self.member1_position_combo.currentIndexChanged.connect(
+            lambda _: self.change_member_position(
+                0, self.member1_position_combo.currentData()
+            )
+        )
+        self.member1_enter_animation_checkbox.toggled.connect(
+            lambda value: self.change_member_enter_animation(0, value)
+        )
+
+        self.member2_name_combo.currentTextChanged.connect(lambda value: self.change_member_name(1, value))
+        self.member2_expression_combo.currentTextChanged.connect(lambda value: self.change_member_expression(1, value))
+        self.member2_position_combo.currentIndexChanged.connect(
+            lambda _: self.change_member_position(
+                1, self.member2_position_combo.currentData()
+            )
+        )
+        self.member2_enter_animation_checkbox.toggled.connect(
+            lambda value: self.change_member_enter_animation(1, value)
+        )
+
+        group_dialogue_layout.addWidget(QLabel("이름"))
+        group_dialogue_layout.addWidget(self.member1_name_combo)
+        group_dialogue_layout.addWidget(QLabel("표정"))
+        group_dialogue_layout.addWidget(self.member1_expression_combo)
+        group_dialogue_layout.addWidget(QLabel("위치"))
+        group_dialogue_layout.addWidget(self.member1_position_combo)
+        group_dialogue_layout.addWidget(QLabel("등장 애니메이션"))
+        group_dialogue_layout.addWidget(self.member1_enter_animation_checkbox)
+
+
+        group_dialogue_layout.addWidget(QLabel("화자"))
+        group_dialogue_layout.addWidget(self.member2_name_combo)
+        group_dialogue_layout.addWidget(QLabel("표정"))
+        group_dialogue_layout.addWidget(self.member2_expression_combo)
+        group_dialogue_layout.addWidget(QLabel("위치"))
+        group_dialogue_layout.addWidget(self.member2_position_combo)
+        group_dialogue_layout.addWidget(QLabel("등장 애니메이션"))
+        group_dialogue_layout.addWidget(self.member2_enter_animation_checkbox)
+
+        self.group_dialogue_text_edit = QTextEdit()
+        self.group_dialogue_text_edit.textChanged.connect(self.change_group_dialogue_text)
+
+
+        group_dialogue_layout.addWidget(QLabel("대사"))
+        group_dialogue_layout.addWidget(self.group_dialogue_text_edit)
+
+
+        self.group_dialogue_editor.setLayout(group_dialogue_layout)
+
+        self.editor_stack.addWidget(self.group_dialogue_editor)
+        
 
         # 지문 편집창
 
@@ -469,19 +579,74 @@ class MainWindow(QWidget):
                     QSignalBlocker(self.speaker_combo),
                     QSignalBlocker(self.expression_combo),
                     QSignalBlocker(self.position_combo),
+                    QSignalBlocker(self.enter_animation_checkbox),
                     QSignalBlocker(self.dialogue_text_edit),
                 ):
 
                     self.speaker_combo.setCurrentText(event["speaker"])
                     self.expression_combo.setCurrentText(event["expression"])
-                    self.position_combo.setCurrentText(event.get("position", "Center"))
+                    position = event.get("position", "Center")
+                    index = self.position_combo.findData(position)
+                    self.position_combo.setCurrentIndex(index)
+                    self.enter_animation_checkbox.setChecked(event.get("entering", False))
                     self.dialogue_text_edit.setPlainText(event["text"])
 
                 self.scenario_preview.set_speaker(speaker = event["speaker"])
                 self.scenario_preview.set_dialogue_text(text = event["text"])
 
-            case "narration":
+            case "group_dialogue":
                 self.editor_stack.setCurrentIndex(1)
+                member1 = event["members"][0]
+                member2 = event["members"][1]
+
+                self.member1_name_combo.clear()
+                self.member1_name_combo.addItems(self.settings["speakers"])
+
+                self.member1_expression_combo.clear()
+                self.member1_expression_combo.addItems(self.settings["expression"])
+
+                self.member2_name_combo.clear()
+                self.member2_name_combo.addItems(self.settings["speakers"])
+
+                self.member2_expression_combo.clear()
+                self.member2_expression_combo.addItems(self.settings["expression"])
+
+                with (
+                    QSignalBlocker(self.group_speaker_edit),
+                    QSignalBlocker(self.member1_name_combo),
+                    QSignalBlocker(self.member1_expression_combo),
+                    QSignalBlocker(self.member1_position_combo),
+                    QSignalBlocker(self.member1_enter_animation_checkbox),
+                    QSignalBlocker(self.member2_name_combo),
+                    QSignalBlocker(self.member2_expression_combo),
+                    QSignalBlocker(self.member2_position_combo),
+                    QSignalBlocker(self.member2_enter_animation_checkbox),
+                    QSignalBlocker(self.group_dialogue_text_edit),
+                ):
+                    self.group_speaker_edit.setText(event["speaker"])
+
+                    self.member1_name_combo.setCurrentText(member1["name"])
+                    self.member1_expression_combo.setCurrentText(member1["expression"])
+                    member1_position = member1.get("position", "Center")
+                    index = self.member1_position_combo.findData(member1_position)
+                    self.member1_position_combo.setCurrentIndex(index)
+                    self.member1_enter_animation_checkbox.setChecked(member1.get("entering", False))
+
+                    self.member2_name_combo.setCurrentText(member2["name"])
+                    self.member2_expression_combo.setCurrentText(member2["expression"])
+                    member2_position = member2.get("position", "Center")
+                    index = self.member2_position_combo.findData(member2_position)
+                    self.member2_position_combo.setCurrentIndex(index)
+                    self.member2_enter_animation_checkbox.setChecked(member2.get("entering", False))
+
+                    self.group_dialogue_text_edit.setPlainText(event["text"])
+
+                self.scenario_preview.set_speaker(speaker = event["speaker"])
+                self.scenario_preview.set_dialogue_text(text = event["text"])
+                
+
+            case "narration":
+                self.editor_stack.setCurrentIndex(2)
 
                 with QSignalBlocker(self.narration_text_edit):
                     self.narration_text_edit.setPlainText(event["text"])
@@ -490,7 +655,7 @@ class MainWindow(QWidget):
                 self.scenario_preview.set_dialogue_text(event["text"])
 
             case "background":
-                self.editor_stack.setCurrentIndex(2)
+                self.editor_stack.setCurrentIndex(3)
 
                 with QSignalBlocker(self.background_combo):
                     self.background_combo.setCurrentText(event["background"])
@@ -498,12 +663,12 @@ class MainWindow(QWidget):
                 self.update_background_preview(event["background"])
 
             case "transition":
-                self.editor_stack.setCurrentIndex(3)     
+                self.editor_stack.setCurrentIndex(4)     
 
                 self.transition_combo.setCurrentText(event["transition_type"]) 
 
             case "sound":
-                self.editor_stack.setCurrentIndex(4)
+                self.editor_stack.setCurrentIndex(5)
 
                 self.soundtype_combo.blockSignals(True)
                 self.sound_combo.blockSignals(True)
@@ -520,6 +685,33 @@ class MainWindow(QWidget):
                 self.soundtype_combo.blockSignals(False)
                 self.sound_combo.blockSignals(False)
                 self.action_combo.blockSignals(False)
+
+    def search_event(self):
+        if len(self.scenario_events) <= 0:
+            return
+
+        keyword = self.search_input.text().strip().lower()
+
+        if not keyword:
+            return
+
+        total = len(self.scenario_events)
+
+        for offset in range(1, total + 1):
+            index = (self.current_index + offset) % total
+            event = self.scenario_events[index]
+
+            for value in event.values():
+                if keyword in str(value).lower():
+                    self.event_list.setCurrentRow(index)
+                    return
+
+        QMessageBox.warning(
+            self,
+            "검색 결과 없음",
+            f"'{keyword}'에 해당하는 이벤트를 찾지 못했습니다."
+        )
+
 
 
     # 새 항목 추가
@@ -594,8 +786,12 @@ class MainWindow(QWidget):
         self.mark_modified()
 
     def change_position(self, value):
-        self.scenario_events[self.current_index]["position"] = value
+        self.scenario_events[self.current_index]["position"] = self.position_combo.currentData()
         self.update_event_list_item()
+        self.mark_modified()
+
+    def change_enter_animation(self, value):
+        self.scenario_events[self.current_index]["entering"] = value
         self.mark_modified()
 
     def change_dialogue_text(self):
@@ -653,6 +849,33 @@ class MainWindow(QWidget):
         self.sound_combo.setEnabled(value == "Play")
         self.update_event_list_item()
         self.mark_modified()
+   
+    def change_member_name(self, member_index, value):
+        self.scenario_events[self.current_index]["members"][member_index]["name"] = value
+        self.update_event_list_item()
+        self.mark_modified()
+    
+    def change_member_expression(self, member_index, value):
+        self.scenario_events[self.current_index]["members"][member_index]["expression"] = value
+        self.update_event_list_item()
+        self.mark_modified()
+    
+    def change_member_position(self, member_index, value):
+        self.scenario_events[self.current_index]["members"][member_index]["position"] = value
+        self.update_event_list_item()
+        self.mark_modified()
+    
+    def change_member_enter_animation(self, member_index, value):
+        self.scenario_events[self.current_index]["members"][member_index]["entering"] = value
+        self.mark_modified()
+    
+    def change_group_dialogue_text(self):
+        value = self.group_dialogue_text_edit.toPlainText()
+
+        self.scenario_events[self.current_index]["text"] = value
+        self.update_event_list_item()
+        self.scenario_preview.set_dialogue_text(text=value)
+        self.mark_modified()
 
     # 이벤트 관리
     def add_event_list_item(self):
@@ -660,40 +883,62 @@ class MainWindow(QWidget):
             self,
             "이벤트 추가",
             "이벤트 타입:",
-            ["dialogue", "narration", "background", "transition", "sound"],
+            ["대사", "대사(단체)", "지문", "배경", "화면 전환", "사운드"],
             0,
             False
         )
 
         if ok:
             match event_type:
-                case "dialogue":
+                case "대사":
                     new_event = {
                         "type": "dialogue",
                         "speaker": self.settings["speakers"][0],
                         "expression": self.settings["expressions"][0],
-                        "position": self.settings["positions"][0],
+                        "position": "Center",
+                        "entering": False,
                         "text": ""
                     }
 
-                case "narration":
+                case "대사(단체)":
+                    new_event = {
+                        "type": "group_dialogue",
+                        "speaker": "단체",
+                        "members": [
+                            {
+                                "name": self.settings["speakers"][0],
+                                "expression": self.settings["expressions"][0],
+                                "position": "Left",
+                                "entering": False
+                            },
+                            {
+                                "name": self.settings["speakers"][1],
+                                "expression": self.settings["expressions"][0],
+                                "position": "Right",
+                                "entering": False
+                            }
+                        ],
+                        "text": ""
+                    }
+
+                case "지문":
                     new_event = {
                         "type": "narration",
                         "text": ""
                     }
 
-                case "background":
+                case "배경":
                     new_event = {
                         "type": "background",
                         "background": self.settings["backgrounds"][0]
                     }
 
-                case "transition":
+                case "화면 전환":
                     new_event = {
                         "type": "transition",
                         "transition_type": self.settings["transitions"][0]
                     }
-                case "sound":
+                case "사운드":
                     new_event = {
                         "type": "sound",
                         "sound_type": "BGM",
@@ -716,33 +961,41 @@ class MainWindow(QWidget):
         match event["type"]:
             case "dialogue":
                 item.setText(
-                    f'{self.current_index} dialogue '
+                    f'{self.current_index} 대사 '
                     f'{event["speaker"]} '
                     f'{event["expression"]} '
                     f'{event["text"]}'
                 )
 
+            case "group_dialogue":
+                names = ", ".join(member["name"] for member in event["members"])
+                item.setText(
+                    f'{self.current_index} 대사(단체) '
+                    f'{names} '
+                    f'{event["text"]}'
+                )
+
             case "narration":
                 item.setText(
-                    f'{self.current_index} narration '
+                    f'{self.current_index} 지문 '
                     f'{event["text"]}'
                 )
 
             case "background":
                 item.setText(
-                    f'{self.current_index} background '
+                    f'{self.current_index} 배경 '
                     f'{event["background"]}'
                 )
 
             case "transition":
                 item.setText(
-                    f'{self.current_index} transition '
+                    f'{self.current_index} 화면 전환 '
                     f'{event["transition_type"]}'
                 )
 
             case "sound":
                 item.setText(
-                    f'{self.current_index} sound '
+                    f'{self.current_index} 사운드 '
                     f'{event["sound_type"]} '
                     f'{event["sound_name"]}'
                 )
@@ -814,7 +1067,7 @@ class MainWindow(QWidget):
             return
 
         new_index = self.current_index + 1
-        new_event = self.scenario_events[self.current_index].copy()
+        new_event = copy.deepcopy(self.scenario_events[self.current_index])
 
         self.scenario_events.insert(new_index, new_event)
         self.refresh_event_list()
@@ -826,6 +1079,7 @@ class MainWindow(QWidget):
         self.event_list.clear()
         for index, event in enumerate(self.scenario_events):
             event_type = event["type"]
+            event_label = self.EVENT_LABELS[event_type]
 
             match event_type:
                 case "dialogue":
@@ -833,28 +1087,33 @@ class MainWindow(QWidget):
                     expression = event["expression"]
                     text = event["text"]
 
-                    self.event_list.addItem(f"{index} {event_type} {speaker} {expression} {text}")
+                    self.event_list.addItem(f"{index} {event_label} {speaker} {expression} {text}")
+
+                case "group_dialogue":
+                    names = ", ".join(member["name"] for member in event["members"])
+                    text = event["text"]
+                    self.event_list.addItem(f"{index} {event_label} {names} {text}")
 
                 case "narration":
                     text = event["text"]
 
-                    self.event_list.addItem(f"{index} {event_type} {text}")
+                    self.event_list.addItem(f"{index} {event_label} {text}")
 
                 case "background":
                     background = event["background"]
 
-                    self.event_list.addItem(f"{index} {event_type} {background}")
+                    self.event_list.addItem(f"{index} {event_label} {background}")
 
                 case "transition":
                     transition_type = event["transition_type"]
 
-                    self.event_list.addItem(f"{index} {event_type} {transition_type}")
+                    self.event_list.addItem(f"{index} {event_label} {transition_type}")
                 case "sound":
                     sound_type = event["sound_type"]
                     sound_name = event["sound_name"]
 
                     self.event_list.addItem(
-                        f"{index} {event_type} {sound_type} {sound_name}"
+                        f"{index} {event_label} {sound_type} {sound_name}"
                     )
                 case _:
                     print("알 수 없는 타입")
@@ -1230,6 +1489,7 @@ class MainWindow(QWidget):
 
             required_keys_by_type = {
                 "dialogue": ["speaker", "expression", "text"],
+                "group_dialogue": ["speaker", "text"],
                 "narration": ["text"],
                 "background": ["background"],
                 "transition": ["transition_type"],
@@ -1281,6 +1541,31 @@ class MainWindow(QWidget):
                         f"{event_type} 이벤트의 필수 정보는 문자열이어야 합니다."
                     )
                     return
+                
+                if event_type == "group_dialogue":
+                    members = event.get("members")
+                    if not isinstance(members, list) or len(members) != 2:
+                        for member in members:
+                            if (
+                                not isinstance(member, dict)
+                                or not isinstance(member.get("name"), str)
+                                or not isinstance(member.get("expression"), str)
+                                or not isinstance(member.get("position", "Center"), str)
+                                or not isinstance(member.get("entering", False), bool)
+                            ):
+                                QMessageBox.warning(
+                                    self,
+                                    "잘못된 파일",
+                                    "단체 대사의 구성원 정보가 올바르지 않습니다."
+                                )
+                                return
+
+                        QMessageBox.warning(
+                            self,
+                            "잘못된 파일",
+                            f"{event_type} 이벤트의 구성원의 수는 2명이어야 합니다. 스크립트 파일을 확인해주세요"
+                        )
+                        return
                                             
         except FileNotFoundError:
             QMessageBox.warning(
